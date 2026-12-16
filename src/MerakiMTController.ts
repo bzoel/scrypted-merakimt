@@ -59,7 +59,7 @@ export default class MerakiMTController extends ScryptedDeviceBase
             device.flooded = reading.water.present;
             break;
           case 'door':
-            device.binaryState = reading.door.open;
+            device.entryOpen = reading.door.open;
             break;
           case 'indoorAirQuality':
             device.setAirQualityFromIndex(reading.indoorAirQuality.score);
@@ -148,7 +148,7 @@ export default class MerakiMTController extends ScryptedDeviceBase
       if (dev.sensor.metrics.includes('temperature')) interfaces.push(ScryptedInterface.Thermometer);
       if (dev.sensor.metrics.includes('humidity')) interfaces.push(ScryptedInterface.HumiditySensor);
       if (dev.sensor.metrics.includes('water')) interfaces.push(ScryptedInterface.FloodSensor);
-      if (dev.sensor.metrics.includes('door')) interfaces.push(ScryptedInterface.BinarySensor);
+      if (dev.sensor.metrics.includes('door')) interfaces.push(ScryptedInterface.EntrySensor);
       if (dev.sensor.metrics.includes('indoorAirQuality')) interfaces.push(ScryptedInterface.AirQualitySensor);
       if (dev.sensor.metrics.includes('pm25')) interfaces.push(ScryptedInterface.PM25Sensor);
       if (dev.sensor.metrics.includes('tvoc')) interfaces.push(ScryptedInterface.VOCSensor);

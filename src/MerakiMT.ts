@@ -6,7 +6,7 @@ import {
   TemperatureUnit,
   Battery,
   FloodSensor,
-  BinarySensor,
+  EntrySensor,
   AirQualitySensor,
   PM25Sensor,
   VOCSensor,
@@ -21,7 +21,7 @@ import MerakiMTController from './MerakiMTController';
 const MQTT = require('async-mqtt');
 
 export default class MerakiMT extends ScryptedDeviceBase
-  implements Refresh, Battery, HumiditySensor, Thermometer, FloodSensor, BinarySensor,
+  implements Refresh, Battery, HumiditySensor, Thermometer, FloodSensor, EntrySensor,
   AirQualitySensor, PM25Sensor, VOCSensor, CO2Sensor {
   device: any;
 
@@ -49,7 +49,7 @@ export default class MerakiMT extends ScryptedDeviceBase
 
         switch (metric) {
           case 'door':
-            this.binaryState = json.open;
+            this.entryOpen = json.open;
             break;
           case 'batteryPercentage':
             this.batteryLevel = json.batteryPercentage;
