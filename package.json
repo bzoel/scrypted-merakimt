@@ -1,6 +1,6 @@
 {
    "name": "@scrypted/merakimt",
-   "version": "0.0.4",
+   "version": "0.0.5",
    "description": "Meraki MT (Sensors) plugin for Scrypted",
    "Author": "Billy Zoellers",
    "License": "Apache",
@@ -29,7 +29,7 @@
       "axios": "^0.27.2"
    },
    "devDependencies": {
-      "@scrypted/sdk": "^0.0.198",
+      "@scrypted/sdk": "^0.5.70",
       "@typescript-eslint/eslint-plugin": "^5.22.0",
       "@typescript-eslint/parser": "^5.22.0",
       "eslint": "^8.16.0",

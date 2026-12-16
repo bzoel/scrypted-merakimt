@@ -200,4 +200,10 @@ export default class MerakiMTController extends ScryptedDeviceBase
   getDevice(nativeId: string) {
     return this.devices.get(nativeId);
   }
+
+  async releaseDevice(id: string, nativeId: string): Promise<void> {
+    const device: MerakiMT = this.devices.get(nativeId);
+    this.devices.delete(nativeId);
+    await device?.mqtt.end();
+  }
 }
