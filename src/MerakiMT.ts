@@ -36,43 +36,65 @@ export default class MerakiMT extends ScryptedDeviceBase
     this.provider = provider;
     this.mac = mac;
 
-    this.mqtt = MQTT.connect(provider.storage.getItem('mqtt_broker') || 'mqtt://localhost:1883', {
+    this.connectMqtt();
+  }
+
+  // Connect to the configured broker, replacing any existing connection
+  connectMqtt() {
+    this.mqtt?.end(true);
+
+    const mqtt: AsyncMqttClient = MQTT.connect(this.provider.storage.getItem('mqtt_broker') || 'mqtt://localhost:1883', {
       clientId: `merakimt/${this.nativeId}`,
     });
+    this.mqtt = mqtt;
 
-    this.mqtt.on('connect', async () => {
-      this.console.log(`[${this.nativeId}] MQTT started`);
-      this.mqtt.on('message', (topic, message) => {
-        const metric = topic.split('/')[6];
-        const json = JSON.parse(message.toString());
-        this.console.log(`[${this.nativeId}] MQTT:`, metric, json);
+    mqtt.on('error', (e) => this.console.error(`[${this.nativeId}] MQTT error:`, e.message));
 
-        switch (metric) {
-          case 'door':
-            this.entryOpen = json.open;
-            break;
-          case 'batteryPercentage':
-            this.batteryLevel = json.batteryPercentage;
-            break;
-          case 'waterDetection':
-            this.flooded = json.wet;
-            break;
-          case 'temperature':
-            this.temperature = json.celsius;
-            break;
-          case 'humidity':
-            this.humidity = json.humidity;
-            break;
-          case 'iaqIndex':
-            this.setAirQualityFromIndex(json.iaqIndex);
-            break;
-          default:
-            break;
-        }
-      });
-
-      await this.mqtt.subscribe(`meraki/v1/mt/${this.provider.storage.getItem('network_id')}/ble/${this.mac.toUpperCase()}/+`);
+    mqtt.on('message', (topic, message) => {
+      try {
+        this.handleMessage(topic, message);
+      } catch (e) {
+        this.console.error(`[${this.nativeId}] MQTT: ignoring invalid message on ${topic}:`, e.message);
+      }
     });
+
+    mqtt.on('connect', async () => {
+      this.console.log(`[${this.nativeId}] MQTT started`);
+      try {
+        await mqtt.subscribe(`meraki/v1/mt/${this.provider.storage.getItem('network_id')}/ble/${this.mac.toUpperCase()}/+`);
+      } catch (e) {
+        this.console.error(`[${this.nativeId}] MQTT subscribe failed:`, e.message);
+      }
+    });
+  }
+
+  handleMessage(topic: string, message: Buffer) {
+    const metric = topic.split('/')[6];
+    const json = JSON.parse(message.toString());
+    this.console.log(`[${this.nativeId}] MQTT:`, metric, json);
+
+    switch (metric) {
+      case 'door':
+        this.entryOpen = json.open;
+        break;
+      case 'batteryPercentage':
+        this.batteryLevel = json.batteryPercentage;
+        break;
+      case 'waterDetection':
+        this.flooded = json.wet;
+        break;
+      case 'temperature':
+        this.temperature = json.celsius;
+        break;
+      case 'humidity':
+        this.humidity = json.humidity;
+        break;
+      case 'iaqIndex':
+        this.setAirQualityFromIndex(json.iaqIndex);
+        break;
+      default:
+        break;
+    }
   }
 
   async getRefreshFrequency(): Promise<number> {
@@ -88,11 +110,12 @@ export default class MerakiMT extends ScryptedDeviceBase
   }
 
   setAirQualityFromIndex(iaqIndex: number) {
-    if (iaqIndex > 92) this.airQuality = AirQuality.Excellent;
+    // Scrypted and HomeKit rank Poor as worse than Inferior
+    if (typeof iaqIndex !== 'number') this.airQuality = AirQuality.Unknown;
+    else if (iaqIndex > 92) this.airQuality = AirQuality.Excellent;
     else if (iaqIndex > 79) this.airQuality = AirQuality.Good;
     else if (iaqIndex > 59) this.airQuality = AirQuality.Fair;
-    else if (iaqIndex > 39) this.airQuality = AirQuality.Poor;
-    else if (iaqIndex > 19) this.airQuality = AirQuality.Inferior;
-    else this.airQuality = AirQuality.Unknown;
+    else if (iaqIndex > 39) this.airQuality = AirQuality.Inferior;
+    else this.airQuality = AirQuality.Poor;
   }
 }

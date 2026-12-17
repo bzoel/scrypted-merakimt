@@ -1,6 +1,6 @@
 {
    "name": "@scrypted/merakimt",
-   "version": "0.0.5",
+   "version": "0.0.6",
    "description": "Meraki MT (Sensors) plugin for Scrypted",
    "Author": "Billy Zoellers",
    "License": "Apache",

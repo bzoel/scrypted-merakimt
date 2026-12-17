@@ -16,13 +16,38 @@ import MerakiMT from './MerakiMT';
 
 const { deviceManager } = sdk;
 
+// Minimum time between automatic API refreshes
+const MIN_REFRESH_INTERVAL_MS = 30 * 1000;
+
 export default class MerakiMTController extends ScryptedDeviceBase
   implements DeviceProvider, Settings, Refresh {
-  devices = new Map<string, any>();
+  devices = new Map<string, MerakiMT>();
+
+  // MAC address of each discovered sensor, by serial number
+  macs = new Map<string, string>();
+
+  discovery: Promise<void> = Promise.resolve();
+
+  discoveryTimer: ReturnType<typeof setTimeout>;
+
+  pendingRefresh: Promise<void>;
+
+  lastRefresh = 0;
 
   constructor() {
     super();
-    this.discoverDevices();
+    this.queueDiscovery();
+  }
+
+  isConfigured(): boolean {
+    return ['api_token', 'org_id', 'network_id'].every((key) => this.storage.getItem(key));
+  }
+
+  // Run discovery after any discovery already in progress
+  queueDiscovery() {
+    this.discovery = this.discovery
+      .then(() => this.discoverDevices())
+      .catch((e) => this.console.error('[Meraki MT Plugin] Discovery failed:', e.message));
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -30,13 +55,28 @@ export default class MerakiMTController extends ScryptedDeviceBase
     return 60;
   }
 
-  // eslint-disable-next-line no-unused-vars
+  // Each request returns readings for every sensor, so concurrent refreshes share one request
+  // and automatic refreshes are skipped if a request was made recently
   async refresh(refreshInterface: string, userInitiated: boolean): Promise<void> {
+    if (!this.isConfigured()) return;
+
+    if (!this.pendingRefresh) {
+      if (!userInitiated && Date.now() - this.lastRefresh < MIN_REFRESH_INTERVAL_MS) return;
+
+      this.lastRefresh = Date.now();
+      this.pendingRefresh = this.updateReadings()
+        .catch((e) => this.console.error('[Meraki MT Plugin] Refresh failed:', e.message))
+        .finally(() => { this.pendingRefresh = undefined; });
+    }
+    await this.pendingRefresh;
+  }
+
+  async updateReadings(): Promise<void> {
     const url = `organizations/${this.storage.getItem('org_id')}/sensor/readings/latest?networkIds[]=${this.storage.getItem('network_id')}`;
     const resp = await this.req(url);
 
     resp.forEach((dev) => {
-      const device: MerakiMT = this.getDevice(dev.serial);
+      const device = this.devices.get(dev.serial);
 
       // Ignore non-existant devices
       if (!device) return;
@@ -86,6 +126,7 @@ export default class MerakiMTController extends ScryptedDeviceBase
         title: 'Meraki API Key',
         key: 'api_token',
         description: 'Meraki access token',
+        type: 'password',
         value: this.storage.getItem('api_token'),
       },
       {
@@ -111,6 +152,13 @@ export default class MerakiMTController extends ScryptedDeviceBase
 
   async putSetting(key: string, value: string): Promise<void> {
     this.storage.setItem(key, value.toString());
+
+    // Settings may be saved one at a time, so wait for changes to settle before applying them
+    clearTimeout(this.discoveryTimer);
+    this.discoveryTimer = setTimeout(() => {
+      this.devices.forEach((device) => device.connectMqtt());
+      this.queueDiscovery();
+    }, 2000);
   }
 
   // Generic API request
@@ -132,12 +180,17 @@ export default class MerakiMTController extends ScryptedDeviceBase
   }
 
   async discoverDevices(): Promise<void> {
+    if (!this.isConfigured()) {
+      this.console.log('[Meraki MT Plugin] Enter the API key, org ID and network ID in Settings to discover sensors.');
+      return;
+    }
+
     // Get a list of devices
     const url = `organizations/${this.storage.getItem('org_id')}/devices?productTypes[]=sensor&networkIds[]=${this.storage.getItem('network_id')}`;
     const resp = await this.req(url);
 
     const devices: Device[] = [];
-    const deviceSNtoMAC = {};
+    const macs = new Map<string, string>();
 
     resp.forEach((dev) => {
       this.console.log(`[Meraki MT Plugin] Discovered ${dev.name} (${dev.model}) ${dev.mac} ${dev.sensor.metrics}`);
@@ -160,8 +213,8 @@ export default class MerakiMTController extends ScryptedDeviceBase
         return;
       }
 
-      // All MT devices support Battery
-      interfaces.push(ScryptedInterface.Battery);
+      // All MT devices support Battery, and can be refreshed from the API
+      interfaces.push(ScryptedInterface.Battery, ScryptedInterface.Refresh);
 
       const info: DeviceInformation = {
         model: dev.model,
@@ -178,32 +231,36 @@ export default class MerakiMTController extends ScryptedDeviceBase
       };
 
       devices.push(device);
-      deviceSNtoMAC[dev.serial] = dev.mac;
+      macs.set(dev.serial, dev.mac);
     });
+
+    // Scrypted calls getDevice while syncing, so the MACs must be available first
+    this.macs = macs;
 
     // Sync device list
     await deviceManager.onDevicesChanged({
       devices,
     });
 
-    devices.forEach((device) => {
-      let providerDevice = this.devices.get(device.nativeId);
-      if (!providerDevice) {
-        providerDevice = new MerakiMT(device.nativeId, this, deviceSNtoMAC[device.nativeId]);
-        this.devices.set(device.nativeId, providerDevice);
-      }
-    });
+    await Promise.all(devices.map((device) => this.getDevice(device.nativeId)));
 
-    await this.refresh(undefined, false);
+    // Always fetch after discovery, so that new sensors get their first readings
+    await this.refresh(undefined, true);
   }
 
-  getDevice(nativeId: string) {
-    return this.devices.get(nativeId);
+  async getDevice(nativeId: string): Promise<any> {
+    let device = this.devices.get(nativeId);
+    if (!device && this.macs.has(nativeId)) {
+      device = new MerakiMT(nativeId, this, this.macs.get(nativeId));
+      this.devices.set(nativeId, device);
+    }
+    return device;
   }
 
   async releaseDevice(id: string, nativeId: string): Promise<void> {
-    const device: MerakiMT = this.devices.get(nativeId);
+    const device = this.devices.get(nativeId);
     this.devices.delete(nativeId);
-    await device?.mqtt.end();
+    this.macs.delete(nativeId);
+    await device?.mqtt.end(true);
   }
 }
